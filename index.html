@@ -115,6 +115,53 @@
       box-shadow: none;
     }
 
+    .dot-rec {
+      background-color: #ff4d5e;
+      box-shadow: 0 0 8px rgba(255, 77, 94, 0.9);
+      animation: recPulse 1s ease-in-out infinite;
+    }
+
+    @keyframes recPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.32; }
+    }
+
+    /* Non-intrusive Floating Export Toast */
+    #exportToast {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      z-index: 25;
+      background-color: rgba(13, 18, 28, 0.92);
+      border: 1px solid #2b384d;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 11px;
+      color: #e4ecf8;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      white-space: nowrap;
+      max-width: calc(100% - 24px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #exportToast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+
+    #exportToast a {
+      color: #f2d16b;
+      text-decoration: underline;
+      margin-left: 8px;
+      cursor: pointer;
+    }
+
     /* ========================================================================
        2. BOTTOM TERMINAL STATUS BAR (28px fixed height)
        ======================================================================== */
@@ -200,6 +247,12 @@
       color: #f2d16b;
     }
 
+    .term-btn.recording {
+      color: #ff6b7a;
+      font-weight: 600;
+      text-shadow: 0 0 8px rgba(255, 77, 94, 0.45);
+    }
+
     #statusWrap {
       display: flex;
       align-items: center;
@@ -238,6 +291,9 @@
         <span id="timerReadout">t 00.00s</span>
       </div>
 
+      <!-- Export Status Toast -->
+      <div id="exportToast" role="status" aria-live="polite"></div>
+
       <!-- Bottom-Left Live Two-Line Telemetry -->
       <div id="hudBottomLeft" class="hud-overlay">
         <div id="telemetryLine1">lilies 15   baby's breath 920   mode: studio</div>
@@ -261,11 +317,11 @@
         <button type="button" role="tab" data-mode="candlelit" class="term-btn" title="Warm Golden-Amber Candlelight (Key 3)">candlelit</button>
         <span class="bar-sep">|</span>
         <button type="button" role="tab" data-mode="mono" class="term-btn" title="Monochrome Phosphor Terminal (Key 4)">mono</button>
-      </div>
-
-      <!-- Right: Density Toggle, Pause & Live FPS -->
+      <!-- Right: Density Toggle, Export Video, Pause & Live FPS -->
       <div class="bar-group">
         <button id="densityBtn" type="button" class="term-btn" title="Cycle ASCII Density (Key D)">density: fine</button>
+        <span class="bar-sep">|</span>
+        <button id="recBtn" type="button" class="term-btn" title="Record & Export Video (Key R)">export video</button>
         <span class="bar-sep">|</span>
         <button id="pauseBtn" type="button" class="term-btn" title="Pause / Resume (Space)">pause</button>
         <div id="statusWrap">
@@ -334,6 +390,14 @@
         // Prevent duplicate click after touchstart on mobile
         lastTouchAt: 0,
 
+        // Video recording state
+        recording: false,
+        recElapsed: 0,
+        mediaRecorder: null,
+        recChunks: [],
+        recExt: 'webm',
+        lastBlobUrl: null,
+
         // Interactive click sparkles
         sparkles: []
       };
@@ -353,9 +417,11 @@
         telemetryLine2: document.getElementById('telemetryLine2'),
         modeBtns: document.querySelectorAll('[data-mode]'),
         densityBtn: document.getElementById('densityBtn'),
+        recBtn: document.getElementById('recBtn'),
         pauseBtn: document.getElementById('pauseBtn'),
         runDot: document.getElementById('runDot'),
-        statusReadout: document.getElementById('statusReadout')
+        statusReadout: document.getElementById('statusReadout'),
+        exportToast: document.getElementById('exportToast')
       };
 
       if (!bouquetPane || !displayCanvas || !dCtx || !sCtx) {
@@ -1769,12 +1835,155 @@
           ui.pauseBtn.classList.toggle('toggle-on', state.paused);
         }
         if (ui.timerDot) {
-          ui.timerDot.className = state.paused ? 'status-dot dot-muted' : 'status-dot dot-gold';
+          ui.timerDot.className = state.recording
+            ? 'status-dot dot-rec'
+            : (state.paused ? 'status-dot dot-muted' : 'status-dot dot-gold');
         }
         if (ui.runDot) {
           ui.runDot.className = state.paused ? 'status-dot dot-muted' : 'status-dot dot-sage';
         }
         updateTelemetry(true);
+      }
+
+      /* ========================================================================
+         14B. VIDEO CAPTURE & EXPORT (MediaRecorder + Canvas captureStream)
+         ======================================================================== */
+      let toastTimer = null;
+
+      function showToast(message, downloadUrl, fileName) {
+        if (!ui.exportToast) return;
+        if (toastTimer) window.clearTimeout(toastTimer);
+
+        ui.exportToast.textContent = message;
+        if (downloadUrl && fileName) {
+          const link = document.createElement('a');
+          link.href = downloadUrl;
+          link.download = fileName;
+          link.textContent = 'download ' + fileName;
+          ui.exportToast.appendChild(link);
+        }
+
+        ui.exportToast.classList.add('visible');
+        toastTimer = window.setTimeout(function () {
+          ui.exportToast.classList.remove('visible');
+        }, downloadUrl ? 9000 : 3200);
+      }
+
+      function pickSupportedMimeType() {
+        if (typeof MediaRecorder === 'undefined') return null;
+        const candidates = [
+          { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
+          { mime: 'video/mp4', ext: 'mp4' },
+          { mime: 'video/webm;codecs=vp9', ext: 'webm' },
+          { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+          { mime: 'video/webm', ext: 'webm' }
+        ];
+        for (let i = 0; i < candidates.length; i++) {
+          if (typeof MediaRecorder.isTypeSupported !== 'function' ||
+              MediaRecorder.isTypeSupported(candidates[i].mime)) {
+            return candidates[i];
+          }
+        }
+        return { mime: '', ext: 'webm' };
+      }
+
+      function startRecording() {
+        if (typeof displayCanvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+          showToast('Video export is not supported in this browser.');
+          return;
+        }
+
+        if (state.paused) {
+          togglePause();
+        }
+
+        const picked = pickSupportedMimeType();
+        if (!picked) {
+          showToast('No supported video codec found.');
+          return;
+        }
+
+        try {
+          const stream = displayCanvas.captureStream(60);
+          const opts = { videoBitsPerSecond: 8000000 };
+          if (picked.mime) opts.mimeType = picked.mime;
+
+          const recorder = new MediaRecorder(stream, opts);
+          state.recChunks = [];
+          state.recExt = picked.ext;
+          state.recElapsed = 0;
+          state.mediaRecorder = recorder;
+
+          recorder.ondataavailable = function (e) {
+            if (e.data && e.data.size > 0) {
+              state.recChunks.push(e.data);
+            }
+          };
+
+          recorder.onstop = function () {
+            const blobType = picked.mime || ('video/' + state.recExt);
+            const blob = new Blob(state.recChunks, { type: blobType });
+            if (state.lastBlobUrl) {
+              URL.revokeObjectURL(state.lastBlobUrl);
+            }
+            const url = URL.createObjectURL(blob);
+            state.lastBlobUrl = url;
+
+            const fileName = 'lily_bouquet_3d_' + state.mode + '.' + state.recExt;
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+
+            showToast('Video ready:', url, fileName);
+          };
+
+          recorder.start(200);
+          state.recording = true;
+
+          if (ui.recBtn) {
+            ui.recBtn.classList.add('recording');
+            ui.recBtn.textContent = '● stop (0.0s)';
+          }
+          if (ui.timerDot) {
+            ui.timerDot.className = 'status-dot dot-rec';
+          }
+          showToast('Recording at 60 fps — click stop (or press R) to export.');
+        } catch (err) {
+          showToast('Could not start recording in this preview frame.');
+        }
+      }
+
+      function stopRecording() {
+        if (!state.recording || !state.mediaRecorder) return;
+        state.recording = false;
+
+        if (ui.recBtn) {
+          ui.recBtn.classList.remove('recording');
+          ui.recBtn.textContent = 'export video';
+        }
+        if (ui.timerDot) {
+          ui.timerDot.className = state.paused ? 'status-dot dot-muted' : 'status-dot dot-gold';
+        }
+
+        try {
+          if (state.mediaRecorder.state !== 'inactive') {
+            state.mediaRecorder.stop();
+          }
+        } catch (err) {
+          showToast('Error finalizing video.');
+        }
+      }
+
+      function toggleRecording() {
+        if (state.recording) {
+          stopRecording();
+        } else {
+          startRecording();
+        }
       }
 
       let lastTelemetryAt = 0;
@@ -1826,6 +2035,13 @@
 
           if (!state.paused) {
             state.simTime += dt;
+
+            if (state.recording) {
+              state.recElapsed += dt;
+              if (ui.recBtn) {
+                ui.recBtn.textContent = '● stop (' + state.recElapsed.toFixed(1) + 's)';
+              }
+            }
 
             // Update floating ASCII click sparkles
             for (let i = state.sparkles.length - 1; i >= 0; i--) {
@@ -1943,11 +2159,14 @@
       if (ui.densityBtn) {
         ui.densityBtn.addEventListener('click', cycleDensity);
       }
+      if (ui.recBtn) {
+        ui.recBtn.addEventListener('click', toggleRecording);
+      }
       if (ui.pauseBtn) {
         ui.pauseBtn.addEventListener('click', togglePause);
       }
 
-      // Keyboard shortcuts: 1-4 modes, D density, Space pause/play
+      // Keyboard shortcuts: 1-4 modes, D density, R record/export, Space pause/play
       window.addEventListener('keydown', function (e) {
         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
         if (e.key === '1') setMode('studio');
@@ -1955,6 +2174,7 @@
         else if (e.key === '3') setMode('candlelit');
         else if (e.key === '4') setMode('mono');
         else if (e.key === 'd' || e.key === 'D') cycleDensity();
+        else if (e.key === 'r' || e.key === 'R') toggleRecording();
         else if (e.code === 'Space') {
           e.preventDefault();
           togglePause();
