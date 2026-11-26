@@ -262,6 +262,66 @@
       white-space: nowrap;
     }
 
+    /* Compact Terminal Brightness Slider */
+    .brightness-wrap {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 4px;
+      color: #70839e;
+      white-space: nowrap;
+    }
+
+    .brightness-wrap label {
+      cursor: pointer;
+      color: #889cb8;
+    }
+
+    #brightnessSlider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 64px;
+      height: 4px;
+      border-radius: 9999px;
+      background: #232d3f;
+      outline: none;
+      cursor: pointer;
+      vertical-align: middle;
+    }
+
+    #brightnessSlider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 10px;
+      height: 10px;
+      border-radius: 9999px;
+      background: #f2d16b;
+      box-shadow: 0 0 6px rgba(242, 209, 107, 0.7);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+
+    #brightnessSlider::-webkit-slider-thumb:hover {
+      transform: scale(1.2);
+    }
+
+    #brightnessSlider::-moz-range-thumb {
+      width: 10px;
+      height: 10px;
+      border: none;
+      border-radius: 9999px;
+      background: #f2d16b;
+      box-shadow: 0 0 6px rgba(242, 209, 107, 0.7);
+      cursor: pointer;
+    }
+
+    #brightnessVal {
+      min-width: 32px;
+      text-align: right;
+      color: #d6dfd0;
+      font-variant-numeric: tabular-nums;
+    }
+
     /* Mobile & Compact Viewport Adjustments */
     @media (max-width: 640px) {
       #terminalBar {
@@ -272,6 +332,12 @@
       .term-btn {
         font-size: 10px;
         padding: 3px 4px;
+      }
+      #brightnessSlider {
+        width: 52px;
+      }
+      #brightnessVal {
+        min-width: 28px;
       }
       #hudTopRight, #hudBottomLeft {
         font-size: 10px;
@@ -317,8 +383,16 @@
         <button type="button" role="tab" data-mode="candlelit" class="term-btn" title="Warm Golden-Amber Candlelight (Key 3)">candlelit</button>
         <span class="bar-sep">|</span>
         <button type="button" role="tab" data-mode="mono" class="term-btn" title="Monochrome Phosphor Terminal (Key 4)">mono</button>
-      <!-- Right: Density Toggle, Export Video, Pause & Live FPS -->
+      </div>
+
+      <!-- Right: Brightness, Density Toggle, Export Video, Pause & Live FPS -->
       <div class="bar-group">
+        <div class="brightness-wrap" title="Adjust Brightness (Keys [ / ])">
+          <label for="brightnessSlider">brt</label>
+          <input id="brightnessSlider" type="range" min="40" max="180" step="5" value="100" aria-label="Brightness" />
+          <span id="brightnessVal">100%</span>
+        </div>
+        <span class="bar-sep">|</span>
         <button id="densityBtn" type="button" class="term-btn" title="Cycle ASCII Density (Key D)">density: fine</button>
         <span class="bar-sep">|</span>
         <button id="recBtn" type="button" class="term-btn" title="Record & Export Video (Key R)">export video</button>
@@ -369,6 +443,7 @@
       const state = {
         mode: 'studio',
         density: 'fine',
+        brightness: 1.0,
         paused: false,
         simTime: 0,
         fps: 60,
@@ -416,6 +491,8 @@
         telemetryLine1: document.getElementById('telemetryLine1'),
         telemetryLine2: document.getElementById('telemetryLine2'),
         modeBtns: document.querySelectorAll('[data-mode]'),
+        brightnessSlider: document.getElementById('brightnessSlider'),
+        brightnessVal: document.getElementById('brightnessVal'),
         densityBtn: document.getElementById('densityBtn'),
         recBtn: document.getElementById('recBtn'),
         pauseBtn: document.getElementById('pauseBtn'),
@@ -1618,6 +1695,7 @@
          ======================================================================== */
       function renderAsciiAndOverlay(t) {
         const mode = state.mode;
+        const brt = state.brightness;
 
         // Clear main HiDPI display canvas
         dCtx.fillStyle =
@@ -1626,10 +1704,11 @@
           mode === 'mono'      ? '#070907' : '#080907';
         dCtx.fillRect(0, 0, paneW, paneH);
 
-        // 1. Soft atmospheric bloom underlayer (no ctx.filter for Safari/iframe reliability)
+        // 1. Soft atmospheric bloom underlayer (scaled by brightness)
         dCtx.save();
         dCtx.imageSmoothingEnabled = true;
-        dCtx.globalAlpha = mode === 'mono' ? 0.14 : 0.30;
+        const baseUnderAlpha = mode === 'mono' ? 0.14 : 0.30;
+        dCtx.globalAlpha = Math.max(0.04, Math.min(0.62, baseUnderAlpha * brt));
         dCtx.drawImage(sceneCanvas, 0, 0, sw, sh, 0, 0, paneW, paneH);
         if (mode === 'moonlit') {
           dCtx.globalAlpha = 0.24;
@@ -1673,31 +1752,32 @@
             const l11 = (pixels[i11] * 77 + pixels[i11 + 1] * 150 + pixels[i11 + 2] * 29) >> 8;
 
             const lum = (l00 + l10 + l01 + l11) >> 2;
-            if (lum < 14) continue;
+            const adjLum = Math.min(255, lum * brt);
+            if (adjLum < 14) continue;
 
             let r = (pixels[i00] + pixels[i10] + pixels[i01] + pixels[i11]) >> 2;
             let g = (pixels[i00 + 1] + pixels[i10 + 1] + pixels[i01 + 1] + pixels[i11 + 1]) >> 2;
             let b = (pixels[i00 + 2] + pixels[i10 + 2] + pixels[i01 + 2] + pixels[i11 + 2]) >> 2;
 
-            // Mode color grading
+            // Mode color grading + live brightness multiplier
             if (mode === 'moonlit') {
-              const nr = r * 0.72 + b * 0.14;
-              const ng = g * 0.88 + b * 0.14;
-              const nb = Math.min(255, b * 1.38 + lum * 0.28 + 18);
-              r = nr; g = ng; b = nb;
+              const nr = (r * 0.72 + b * 0.14) * brt;
+              const ng = (g * 0.88 + b * 0.14) * brt;
+              const nb = (b * 1.38 + lum * 0.28 + 18) * brt;
+              r = Math.min(255, nr); g = Math.min(255, ng); b = Math.min(255, nb);
             } else if (mode === 'candlelit') {
-              const nr = Math.min(255, r * 1.26 + 22);
-              const ng = Math.min(255, g * 1.04 + 8);
-              const nb = b * 0.68;
-              r = nr; g = ng; b = nb;
+              const nr = (r * 1.26 + 22) * brt;
+              const ng = (g * 1.04 + 8) * brt;
+              const nb = (b * 0.68) * brt;
+              r = Math.min(255, nr); g = Math.min(255, ng); b = Math.min(255, nb);
             } else if (mode === 'mono') {
-              r = Math.min(255, lum * 1.04 + 12);
-              g = Math.min(255, lum * 1.12 + 16);
-              b = Math.min(255, lum * 0.90 + 8);
+              r = Math.min(255, (lum * 1.04 + 12) * brt);
+              g = Math.min(255, (lum * 1.12 + 16) * brt);
+              b = Math.min(255, (lum * 0.90 + 8) * brt);
             } else {
-              r = Math.min(255, r * 1.16 + 10);
-              g = Math.min(255, g * 1.15 + 10);
-              b = Math.min(255, b * 1.12 + 8);
+              r = Math.min(255, (r * 1.16 + 10) * brt);
+              g = Math.min(255, (g * 1.15 + 10) * brt);
+              b = Math.min(255, (b * 1.12 + 8) * brt);
             }
 
             // Sub-cell edge detection for crisp petal contours, stamens & wrapper folds
@@ -1708,7 +1788,7 @@
             const edgeStrength = absGx + absGy;
 
             let glyph;
-            if (edgeStrength > 92 && lum > 30) {
+            if (edgeStrength > 92 && adjLum > 30) {
               if (absGx > absGy * 1.7) {
                 glyph = '|';
               } else if (absGy > absGx * 1.7) {
@@ -1719,11 +1799,11 @@
             } else {
               const isBloomZone = col < cols * 0.56;
               if (isBloomZone && ((col * 13 + row * 19) & 3) === 0) {
-                const fIdx = Math.min(FLORA_MAX, Math.floor((lum / 252) * FLORA_MAX));
+                const fIdx = Math.min(FLORA_MAX, Math.floor((adjLum / 252) * FLORA_MAX));
                 if (fIdx === 0) continue;
                 glyph = ASCII_FLORA[fIdx];
               } else {
-                const gIdx = Math.min(RAMP_MAX, Math.floor((lum / 252) * RAMP_MAX));
+                const gIdx = Math.min(RAMP_MAX, Math.floor((adjLum / 252) * RAMP_MAX));
                 if (gIdx === 0) continue;
                 glyph = ASCII_RAMP[gIdx];
               }
@@ -1816,6 +1896,17 @@
           }
         });
         updateTelemetry(true);
+      }
+
+      function setBrightness(percent) {
+        const clamped = Math.max(40, Math.min(180, Math.round(percent / 5) * 5));
+        state.brightness = clamped / 100;
+        if (ui.brightnessSlider) {
+          ui.brightnessSlider.value = String(clamped);
+        }
+        if (ui.brightnessVal) {
+          ui.brightnessVal.textContent = clamped + '%';
+        }
       }
 
       function cycleDensity() {
@@ -2159,6 +2250,11 @@
       if (ui.densityBtn) {
         ui.densityBtn.addEventListener('click', cycleDensity);
       }
+      if (ui.brightnessSlider) {
+        ui.brightnessSlider.addEventListener('input', function (e) {
+          setBrightness(Number(e.target.value));
+        });
+      }
       if (ui.recBtn) {
         ui.recBtn.addEventListener('click', toggleRecording);
       }
@@ -2166,13 +2262,15 @@
         ui.pauseBtn.addEventListener('click', togglePause);
       }
 
-      // Keyboard shortcuts: 1-4 modes, D density, R record/export, Space pause/play
+      // Keyboard shortcuts: 1-4 modes, [ / ] brightness, D density, R record/export, Space pause/play
       window.addEventListener('keydown', function (e) {
         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
         if (e.key === '1') setMode('studio');
         else if (e.key === '2') setMode('moonlit');
         else if (e.key === '3') setMode('candlelit');
         else if (e.key === '4') setMode('mono');
+        else if (e.key === '[') setBrightness(state.brightness * 100 - 10);
+        else if (e.key === ']') setBrightness(state.brightness * 100 + 10);
         else if (e.key === 'd' || e.key === 'D') cycleDensity();
         else if (e.key === 'r' || e.key === 'R') toggleRecording();
         else if (e.code === 'Space') {
