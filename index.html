@@ -16,9 +16,8 @@
     html, body {
       margin: 0;
       padding: 0;
-      width: 100vw;
-      height: 100vh;
-      height: 100dvh;
+      width: 100%;
+      height: 100%;
       overflow: hidden;
       background-color: #080907;
       color: #d6dfd0;
@@ -43,8 +42,8 @@
        ======================================================================== */
     #bouquetPane {
       position: relative;
-      flex: 1 1 0%;
-      min-height: 0;
+      flex: 1 1 auto;
+      min-height: 200px;
       width: 100%;
       overflow: hidden;
       background-color: #080907;
@@ -241,7 +240,7 @@
 
       <!-- Bottom-Left Live Two-Line Telemetry -->
       <div id="hudBottomLeft" class="hud-overlay">
-        <div id="telemetryLine1">lilies 11   baby's breath 640   mode: studio</div>
+        <div id="telemetryLine1">lilies 15   baby's breath 920   mode: studio</div>
         <div id="telemetryLine2">letters 0   (click for sparkles · move to tilt)</div>
       </div>
     </section>
@@ -302,9 +301,9 @@
       const SPARKLE_GLYPHS = ['*', '+', '.', '✦', '✧', '·'];
 
       const DENSITIES = {
-        fine:  { label: 'fine',  deskW: 6.8, deskH: 9.8,  mobW: 5.6, mobH: 8.6,  maxCols: 185, maxRows: 96 },
-        ultra: { label: 'ultra', deskW: 5.4, deskH: 8.0,  mobW: 4.8, mobH: 7.4,  maxCols: 220, maxRows: 112 },
-        retro: { label: 'retro', deskW: 9.2, deskH: 13.0, mobW: 7.6, mobH: 11.2, maxCols: 132, maxRows: 70 }
+        fine:  { label: 'fine',  deskW: 5.8, deskH: 8.6,  mobW: 5.0, mobH: 7.8,  maxCols: 215, maxRows: 112 },
+        ultra: { label: 'ultra', deskW: 4.6, deskH: 7.0,  mobW: 4.2, mobH: 6.6,  maxCols: 256, maxRows: 132 },
+        retro: { label: 'retro', deskW: 8.6, deskH: 12.2, mobW: 7.2, mobH: 10.6, maxCols: 140, maxRows: 74 }
       };
       const DENSITY_ORDER = ['fine', 'ultra', 'retro'];
 
@@ -325,12 +324,15 @@
         tiltX: 0,
         tiltY: 0,
 
-        // Localized breeze ripple from pointer movement
+        // Localized breeze ripple in virtual stage coordinates [0..1]
         pointerX: 0.5,
         pointerY: 0.5,
         pointerVX: 0,
         pointerVY: 0,
         pointerEnergy: 0,
+
+        // Prevent duplicate click after touchstart on mobile
+        lastTouchAt: 0,
 
         // Interactive click sparkles
         sparkles: []
@@ -367,22 +369,22 @@
       let paneH = 540;
       let dpr = 1;
 
-      let cols = 140;
-      let rows = 56;
-      let cellW = 6.8;
-      let cellH = 9.8;
-      let fontSize = 9.0;
+      let cols = 160;
+      let rows = 64;
+      let cellW = 6.0;
+      let cellH = 8.6;
+      let fontSize = 8.4;
 
       // Offscreen buffer strictly 2x the ASCII grid (sw = cols * 2, sh = rows * 2)
-      let sw = 280;
-      let sh = 112;
+      let sw = 320;
+      let sh = 128;
 
-      // Bouquet virtual stage mapping (16:9 coordinate system centered in canvas)
-      // Coordinates in [0..1, 0..1] map cleanly so the bouquet fills ~85% of viewport
+      // True 16:9 landscape stage computed in screen-pixel space (paneW x paneH)
+      // sCtx is transformed by (sw / paneW, sh / paneH) so circles stay round!
       let stageX = 0;
       let stageY = 0;
-      let stageW = 280;
-      let stageH = 157;
+      let stageW = 960;
+      let stageH = 540;
 
       function handleResize() {
         const rect = bouquetPane.getBoundingClientRect();
@@ -402,12 +404,12 @@
         const tW = isMob ? dCfg.mobW : dCfg.deskW;
         const tH = isMob ? dCfg.mobH : dCfg.deskH;
 
-        cols = Math.max(58, Math.min(dCfg.maxCols, Math.floor(paneW / tW)));
-        rows = Math.max(30, Math.min(dCfg.maxRows, Math.floor(paneH / tH)));
+        cols = Math.max(64, Math.min(dCfg.maxCols, Math.floor(paneW / tW)));
+        rows = Math.max(32, Math.min(dCfg.maxRows, Math.floor(paneH / tH)));
 
         cellW = paneW / cols;
         cellH = paneH / rows;
-        fontSize = Math.max(6.8, Math.min(13.0, cellH * 0.94));
+        fontSize = Math.max(6.4, Math.min(12.6, cellH * 0.96));
 
         // Exact 2x offscreen canvas
         sw = cols * 2;
@@ -415,93 +417,100 @@
         sceneCanvas.width = sw;
         sceneCanvas.height = sh;
 
-        // Fit 16:9 bouquet composition cleanly inside sw x sh (~85-92% fill)
+        // Fit 16:9 landscape bouquet cleanly inside screen-pixel paneW x paneH
         const targetAspect = 16 / 9;
-        const curAspect = sw / sh;
-        if (curAspect > targetAspect) {
-          stageH = sh * 0.98;
+        const screenAspect = paneW / paneH;
+        if (screenAspect > targetAspect) {
+          stageH = paneH * 0.96;
           stageW = stageH * targetAspect;
         } else {
-          stageW = sw * 0.98;
+          stageW = paneW * 0.96;
           stageH = stageW / targetAspect;
         }
-        stageX = (sw - stageW) * 0.5;
-        stageY = (sh - stageH) * 0.5;
+        stageX = (paneW - stageW) * 0.5;
+        stageY = (paneH - stageH) * 0.5;
       }
 
       /* ========================================================================
-         4. PROCEDURAL BOTANICAL DATA (11 LILIES, 7 BUDS, 640 BABY'S BREATH, LEAVES)
+         4. HYPER-DETAILED BOTANICAL DATA (15 LILIES, 11 BUDS, 920 BABY'S BREATH, 52 LEAVES)
          ======================================================================== */
       const rng = mulberry32(71400074);
 
-      // 11 Multi-layered 3D Lilies carefully composed along the upper-left to center-left bouquet dome
-      // type: 'ivory' (creamy white + chartreuse throat) | 'pink' (soft blush + rose throat)
+      // 15 Multi-layered 3D Lilies composed in a lush landscape dome on the left/center-left
       const LILIES = [
-        // Back upper crown lilies
-        { x: 0.30, y: 0.08, r: 0.082, type: 'ivory', rot: -0.35, tiltY: 0.72, depth: 0.35, phase: 0.4 },
-        { x: 0.42, y: 0.09, r: 0.090, type: 'pink',  rot:  0.22, tiltY: 0.76, depth: 0.42, phase: 1.3 },
-        { x: 0.23, y: 0.16, r: 0.086, type: 'pink',  rot: -0.68, tiltY: 0.74, depth: 0.40, phase: 2.1 },
-        // Outer-left edge lilies
-        { x: 0.13, y: 0.44, r: 0.084, type: 'pink',  rot: -1.15, tiltY: 0.68, depth: 0.45, phase: 3.0 },
-        { x: 0.15, y: 0.64, r: 0.078, type: 'ivory', rot: -1.35, tiltY: 0.70, depth: 0.48, phase: 4.1 },
-        { x: 0.18, y: 0.77, r: 0.080, type: 'pink',  rot: -0.92, tiltY: 0.72, depth: 0.52, phase: 5.0 },
-        // Mid-ground & hero foreground lilies
-        { x: 0.24, y: 0.36, r: 0.094, type: 'ivory', rot: -0.46, tiltY: 0.84, depth: 0.64, phase: 0.9 },
-        { x: 0.36, y: 0.27, r: 0.106, type: 'ivory', rot:  0.14, tiltY: 0.92, depth: 0.78, phase: 1.8 },
-        { x: 0.46, y: 0.34, r: 0.088, type: 'ivory', rot:  0.52, tiltY: 0.80, depth: 0.68, phase: 2.7 },
-        { x: 0.35, y: 0.51, r: 0.108, type: 'pink',  rot:  0.30, tiltY: 0.94, depth: 0.85, phase: 3.6 },
-        { x: 0.28, y: 0.76, r: 0.098, type: 'ivory', rot: -0.25, tiltY: 0.86, depth: 0.80, phase: 4.7 }
+        // Deep crown & rear rim lilies
+        { x: 0.28, y: 0.08, r: 0.078, type: 'ivory', rot: -0.35, tiltY: 0.72, depth: 0.30, phase: 0.4, dew: false },
+        { x: 0.40, y: 0.08, r: 0.086, type: 'pink',  rot:  0.22, tiltY: 0.76, depth: 0.36, phase: 1.3, dew: false },
+        { x: 0.49, y: 0.14, r: 0.074, type: 'ivory', rot:  0.65, tiltY: 0.70, depth: 0.34, phase: 2.8, dew: false },
+        { x: 0.21, y: 0.17, r: 0.082, type: 'pink',  rot: -0.68, tiltY: 0.74, depth: 0.36, phase: 2.1, dew: false },
+        // Outer-left sweeping rim lilies
+        { x: 0.12, y: 0.34, r: 0.076, type: 'ivory', rot: -1.05, tiltY: 0.70, depth: 0.40, phase: 3.5, dew: false },
+        { x: 0.13, y: 0.50, r: 0.082, type: 'pink',  rot: -1.20, tiltY: 0.68, depth: 0.44, phase: 3.0, dew: false },
+        { x: 0.15, y: 0.66, r: 0.076, type: 'ivory', rot: -1.35, tiltY: 0.70, depth: 0.48, phase: 4.1, dew: false },
+        { x: 0.20, y: 0.80, r: 0.078, type: 'pink',  rot: -0.92, tiltY: 0.72, depth: 0.52, phase: 5.0, dew: false },
+        // Mid-ground & secondary blooms
+        { x: 0.24, y: 0.35, r: 0.092, type: 'ivory', rot: -0.46, tiltY: 0.84, depth: 0.62, phase: 0.9, dew: true  },
+        { x: 0.46, y: 0.33, r: 0.086, type: 'ivory', rot:  0.52, tiltY: 0.80, depth: 0.66, phase: 2.7, dew: true  },
+        { x: 0.44, y: 0.62, r: 0.084, type: 'pink',  rot:  0.68, tiltY: 0.82, depth: 0.68, phase: 1.5, dew: false },
+        { x: 0.21, y: 0.58, r: 0.086, type: 'ivory', rot: -0.78, tiltY: 0.82, depth: 0.65, phase: 4.4, dew: false },
+        // Hero foreground showcase lilies
+        { x: 0.35, y: 0.26, r: 0.106, type: 'ivory', rot:  0.14, tiltY: 0.92, depth: 0.78, phase: 1.8, dew: true  },
+        { x: 0.34, y: 0.50, r: 0.110, type: 'pink',  rot:  0.30, tiltY: 0.94, depth: 0.86, phase: 3.6, dew: true  },
+        { x: 0.29, y: 0.74, r: 0.096, type: 'ivory', rot: -0.25, tiltY: 0.86, depth: 0.80, phase: 4.7, dew: true  }
       ];
 
-      // 7 Unopened lime-green lily buds peeking around the left & upper rim
+      // 11 Unopened ribbed lime-green & blush-tipped lily buds
       const BUDS = [
-        { x: 0.18, y: 0.14, len: 0.072, ang: -2.35, depth: 0.36, phase: 0.5 },
-        { x: 0.34, y: 0.09, len: 0.078, ang: -1.62, depth: 0.48, phase: 1.7 },
-        { x: 0.12, y: 0.29, len: 0.068, ang: -2.62, depth: 0.42, phase: 2.4 },
-        { x: 0.17, y: 0.49, len: 0.072, ang: -2.95, depth: 0.58, phase: 3.1 },
-        { x: 0.19, y: 0.56, len: 0.078, ang: -2.90, depth: 0.66, phase: 4.0 },
-        { x: 0.10, y: 0.55, len: 0.064, ang:  2.95, depth: 0.40, phase: 4.9 },
-        { x: 0.13, y: 0.72, len: 0.066, ang:  2.65, depth: 0.46, phase: 5.5 }
+        { x: 0.17, y: 0.13, len: 0.072, ang: -2.35, depth: 0.34, phase: 0.5, blush: true  },
+        { x: 0.33, y: 0.07, len: 0.078, ang: -1.62, depth: 0.46, phase: 1.7, blush: false },
+        { x: 0.46, y: 0.08, len: 0.068, ang: -1.18, depth: 0.42, phase: 2.2, blush: true  },
+        { x: 0.11, y: 0.26, len: 0.068, ang: -2.62, depth: 0.40, phase: 2.4, blush: false },
+        { x: 0.09, y: 0.43, len: 0.066, ang: -2.92, depth: 0.44, phase: 3.9, blush: true  },
+        { x: 0.16, y: 0.47, len: 0.074, ang: -2.85, depth: 0.58, phase: 3.1, blush: false },
+        { x: 0.18, y: 0.55, len: 0.078, ang: -2.95, depth: 0.66, phase: 4.0, blush: true  },
+        { x: 0.10, y: 0.58, len: 0.064, ang:  2.95, depth: 0.40, phase: 4.9, blush: false },
+        { x: 0.12, y: 0.73, len: 0.066, ang:  2.65, depth: 0.46, phase: 5.5, blush: true  },
+        { x: 0.26, y: 0.86, len: 0.064, ang:  2.10, depth: 0.52, phase: 1.1, blush: false },
+        { x: 0.49, y: 0.25, len: 0.062, ang: -0.65, depth: 0.48, phase: 2.9, blush: true  }
       ];
 
-      // Deep forest-green lance-shaped lily leaves tucked behind & between blooms
+      // 52 Deep forest-green dual-shaded lance leaves tucked behind & between blooms
       const LEAVES = [];
-      for (let i = 0; i < 34; i++) {
-        const ang = -2.85 + rng() * 3.9;
-        const rad = 0.06 + rng() * 0.24;
-        const cx = 0.30 + Math.cos(ang) * rad * 0.95;
-        const cy = 0.44 + Math.sin(ang) * rad * 1.15;
+      for (let i = 0; i < 52; i++) {
+        const ang = -2.95 + rng() * 4.2;
+        const rad = 0.05 + rng() * 0.27;
+        const cx = 0.30 + Math.cos(ang) * rad * 0.96;
+        const cy = 0.45 + Math.sin(ang) * rad * 1.18;
         LEAVES.push({
           x: cx,
           y: cy,
-          len: 0.075 + rng() * 0.085,
-          wid: 0.022 + rng() * 0.018,
-          ang: ang + (rng() - 0.5) * 0.45,
+          len: 0.070 + rng() * 0.090,
+          wid: 0.018 + rng() * 0.018,
+          ang: ang + (rng() - 0.5) * 0.48,
           shade: rng(),
-          depth: 0.26 + rng() * 0.26,
+          depth: 0.24 + rng() * 0.30,
           phase: rng() * Math.PI * 2
         });
       }
 
-      // 640 Baby's Breath (Gypsophila) blossoms clustered organically in airy clouds
-      const BABYS_BREATH_COUNT = 640;
+      // 920 Baby's Breath (Gypsophila) blossoms clustered in lacy airy panicles
+      const BABYS_BREATH_COUNT = 920;
       const bbClusters = [
-        // Dense airy halos around upper-right, center, and lower edges of the lilies
-        { x: 0.48, y: 0.18, rx: 0.085, ry: 0.11, w: 0.16, front: true  },
-        { x: 0.45, y: 0.40, rx: 0.085, ry: 0.12, w: 0.16, front: true  },
-        { x: 0.40, y: 0.66, rx: 0.095, ry: 0.11, w: 0.15, front: true  },
-        { x: 0.29, y: 0.21, rx: 0.10,  ry: 0.09, w: 0.12, front: false },
-        { x: 0.20, y: 0.34, rx: 0.09,  ry: 0.12, w: 0.11, front: false },
-        { x: 0.24, y: 0.59, rx: 0.095, ry: 0.11, w: 0.12, front: true  },
-        { x: 0.21, y: 0.82, rx: 0.095, ry: 0.09, w: 0.10, front: true  },
-        { x: 0.34, y: 0.41, rx: 0.09,  ry: 0.10, w: 0.08, front: false }
+        { x: 0.48, y: 0.18, rx: 0.088, ry: 0.115, w: 0.15, front: true  },
+        { x: 0.46, y: 0.42, rx: 0.088, ry: 0.125, w: 0.15, front: true  },
+        { x: 0.40, y: 0.68, rx: 0.095, ry: 0.115, w: 0.14, front: true  },
+        { x: 0.29, y: 0.20, rx: 0.105, ry: 0.095, w: 0.11, front: false },
+        { x: 0.19, y: 0.33, rx: 0.095, ry: 0.125, w: 0.11, front: false },
+        { x: 0.23, y: 0.58, rx: 0.095, ry: 0.115, w: 0.12, front: true  },
+        { x: 0.22, y: 0.83, rx: 0.098, ry: 0.095, w: 0.10, front: true  },
+        { x: 0.34, y: 0.40, rx: 0.095, ry: 0.105, w: 0.07, front: false },
+        { x: 0.38, y: 0.12, rx: 0.080, ry: 0.075, w: 0.05, front: false }
       ];
 
       const babyBreathBack = [];
       const babyBreathFront = [];
 
       for (let i = 0; i < BABYS_BREATH_COUNT; i++) {
-        // Weighted cluster selection
         let pick = rng();
         let cl = bbClusters[0];
         for (let c = 0; c < bbClusters.length; c++) {
@@ -512,25 +521,25 @@
           }
         }
 
-        // Box-Muller-like soft radial cloud distribution
         const u1 = (rng() + rng() + rng()) / 3 - 0.5;
         const u2 = (rng() + rng() + rng()) / 3 - 0.5;
-        const x = cl.x + u1 * cl.rx * 2.3;
-        const y = cl.y + u2 * cl.ry * 2.3;
+        const x = cl.x + u1 * cl.rx * 2.35;
+        const y = cl.y + u2 * cl.ry * 2.35;
 
         const speck = {
           x: x,
           y: y,
-          r: 0.0038 + rng() * 0.0052,
+          r: 0.0032 + rng() * 0.0046,
           warm: rng(),
+          isBud: rng() < 0.16,
           twinklePhase: rng() * Math.PI * 2,
           twinkleSpeed: 1.4 + rng() * 2.6,
-          stemDx: (rng() - 0.5) * 0.018,
-          stemDy: 0.010 + rng() * 0.018,
-          depth: cl.front ? (0.72 + rng() * 0.18) : (0.38 + rng() * 0.22)
+          stemDx: (rng() - 0.5) * 0.020,
+          stemDy: 0.010 + rng() * 0.020,
+          depth: cl.front ? (0.72 + rng() * 0.18) : (0.36 + rng() * 0.24)
         };
 
-        if (cl.front && rng() > 0.38) {
+        if (cl.front && rng() > 0.36) {
           babyBreathFront.push(speck);
         } else {
           babyBreathBack.push(speck);
@@ -539,11 +548,11 @@
 
       // Drifting ambient pollen motes / moonlit fireflies
       const MOTES = [];
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 48; i++) {
         MOTES.push({
           x: rng(),
           y: rng(),
-          r: 0.8 + rng() * 1.8,
+          r: 1.8 + rng() * 3.4,
           vx: (rng() - 0.5) * 0.012,
           vy: -0.006 - rng() * 0.014,
           phase: rng() * Math.PI * 2,
@@ -553,11 +562,10 @@
 
       // Procedural wood grain planks for the bottom rustic tabletop
       const WOOD_GRAINS = [];
-      for (let i = 0; i < 28; i++) {
+      for (let i = 0; i < 34; i++) {
         WOOD_GRAINS.push({
           yNorm: rng(),
           amp: 0.002 + rng() * 0.005,
-          freq: 3 + rng() * 7,
           phase: rng() * Math.PI * 2,
           alpha: 0.08 + rng() * 0.18,
           light: rng() > 0.5
@@ -568,16 +576,14 @@
          5. COORDINATE HELPER (2.5D Parallax + Localized Breeze Offset)
          ======================================================================== */
       function toScene(nx, ny, depth, t, phase) {
-        // 2.5D parallax shift proportional to layer depth
         const pxShift = state.tiltX * (depth - 0.45) * 0.048;
         const pyShift = state.tiltY * (depth - 0.45) * 0.036;
 
         let x = nx + pxShift;
         let y = ny + pyShift;
 
-        // Gentle breathing sway + localized cursor breeze ripple
         if (depth > 0.25) {
-          const swayAmt = (depth - 0.2) * 0.0052;
+          const swayAmt = (depth - 0.2) * 0.0048;
           x += Math.sin(t * 1.15 + phase + ny * 3.0) * swayAmt;
           y += Math.cos(t * 0.92 + phase * 0.8 + nx * 2.5) * swayAmt * 0.65;
 
@@ -603,27 +609,26 @@
          6. STUDIO BACKDROP & RUSTIC WOODEN TABLETOP
          ======================================================================== */
       function drawStudioAndTabletop(t) {
-        // Dark moody studio gradient with soft warm upper-left key light
         const bgGrad = sCtx.createRadialGradient(
-          sw * (0.24 + state.tiltX * 0.04),
-          sh * (0.18 + state.tiltY * 0.03),
-          sw * 0.04,
-          sw * 0.48,
-          sh * 0.46,
-          sw * 0.85
+          paneW * (0.24 + state.tiltX * 0.04),
+          paneH * (0.18 + state.tiltY * 0.03),
+          paneW * 0.04,
+          paneW * 0.48,
+          paneH * 0.46,
+          paneW * 0.85
         );
         bgGrad.addColorStop(0.0, '#2c2c24');
         bgGrad.addColorStop(0.32, '#1b1c17');
         bgGrad.addColorStop(0.68, '#0f110d');
         bgGrad.addColorStop(1.0, '#070806');
         sCtx.fillStyle = bgGrad;
-        sCtx.fillRect(0, 0, sw, sh);
+        sCtx.fillRect(0, 0, paneW, paneH);
 
         // Soft studio bokeh column in upper-left background
         const bokehGrad = sCtx.createRadialGradient(
           stageX + stageW * 0.06,
           stageY + stageH * 0.25,
-          2,
+          4,
           stageX + stageW * 0.06,
           stageY + stageH * 0.25,
           stageW * 0.22
@@ -631,41 +636,41 @@
         bokehGrad.addColorStop(0, 'rgba(130, 128, 114, 0.22)');
         bokehGrad.addColorStop(1, 'rgba(12, 13, 10, 0)');
         sCtx.fillStyle = bokehGrad;
-        sCtx.fillRect(0, 0, sw, sh);
+        sCtx.fillRect(0, 0, paneW, paneH);
 
-        // Rustic dark wooden tabletop along the bottom ~30%
+        // Rustic dark wooden tabletop along the bottom ~28%
         const tableTopY = stageY + stageH * (0.72 + state.tiltY * 0.012);
-        const tableGrad = sCtx.createLinearGradient(0, tableTopY, 0, sh);
+        const tableGrad = sCtx.createLinearGradient(0, tableTopY, 0, paneH);
         tableGrad.addColorStop(0.0, '#2a2219');
         tableGrad.addColorStop(0.18, '#211912');
         tableGrad.addColorStop(0.55, '#17110c');
         tableGrad.addColorStop(1.0, '#0d0906');
         sCtx.fillStyle = tableGrad;
-        sCtx.fillRect(0, tableTopY, sw, sh - tableTopY);
+        sCtx.fillRect(0, tableTopY, paneW, paneH - tableTopY);
 
         // Subtle warm highlight rim along the rear table edge
-        const rimGrad = sCtx.createLinearGradient(0, tableTopY, sw, tableTopY);
+        const rimGrad = sCtx.createLinearGradient(0, tableTopY, paneW, tableTopY);
         rimGrad.addColorStop(0, 'rgba(130, 112, 86, 0.22)');
         rimGrad.addColorStop(0.5, 'rgba(92, 78, 56, 0.14)');
         rimGrad.addColorStop(1, 'rgba(116, 100, 74, 0.20)');
         sCtx.fillStyle = rimGrad;
-        sCtx.fillRect(0, tableTopY, sw, Math.max(1.2, sh * 0.012));
+        sCtx.fillRect(0, tableTopY, paneW, Math.max(2, paneH * 0.008));
 
         // Procedural wood grain strokes
-        const tableH = Math.max(4, sh - tableTopY);
+        const tableH = Math.max(8, paneH - tableTopY);
         for (let i = 0; i < WOOD_GRAINS.length; i++) {
           const g = WOOD_GRAINS[i];
           const gy = tableTopY + g.yNorm * tableH;
           sCtx.strokeStyle = g.light
             ? 'rgba(105, 84, 58,' + g.alpha.toFixed(2) + ')'
             : 'rgba(10, 7, 4,' + (g.alpha * 1.4).toFixed(2) + ')';
-          sCtx.lineWidth = Math.max(0.8, sh * 0.007);
+          sCtx.lineWidth = Math.max(1.2, paneH * 0.005);
           sCtx.beginPath();
           sCtx.moveTo(0, gy);
           sCtx.bezierCurveTo(
-            sw * 0.33, gy + Math.sin(g.phase) * tableH * g.amp * 8,
-            sw * 0.66, gy - Math.cos(g.phase) * tableH * g.amp * 8,
-            sw, gy + Math.sin(g.phase + 2) * tableH * g.amp * 5
+            paneW * 0.33, gy + Math.sin(g.phase) * tableH * g.amp * 8,
+            paneW * 0.66, gy - Math.cos(g.phase) * tableH * g.amp * 8,
+            paneW, gy + Math.sin(g.phase + 2) * tableH * g.amp * 5
           );
           sCtx.stroke();
         }
@@ -686,12 +691,12 @@
       }
 
       /* ========================================================================
-         7. OLIVE-GREEN WRAPPING PAPER (BACK CRADLE & FRONT SCULPTED FOLDS)
+         7. OLIVE-GREEN WRAPPING PAPER & INNER TISSUE LINING
          ======================================================================== */
       function drawBackWrapper(t) {
         const p = (x, y) => toScene(x, y, 0.24, t, 0.2);
 
-        // Large matte olive-green sheet cradling the upper-left and bottom-left of the blooms
+        // Large matte olive-green sheet cradling the blooms
         const a0 = p(0.24, 0.00);
         const a1 = p(0.58, 0.00);
         const a2 = p(0.66, 0.26);
@@ -702,7 +707,7 @@
         const a7 = p(0.08, 0.22);
 
         const gradBack = sCtx.createLinearGradient(a7.x, a0.y, a3.x, a4.y);
-        gradBack.addColorStop(0.0, '#4f5b2e');
+        gradBack.addColorStop(0.0, '#536031');
         gradBack.addColorStop(0.35, '#3b4520');
         gradBack.addColorStop(0.72, '#2a3316');
         gradBack.addColorStop(1.0, '#1c230e');
@@ -717,13 +722,31 @@
         sCtx.closePath();
         sCtx.fill();
 
-        // Subtle lit upper-left wrapper cuff edge catching studio key light
+        // Translucent cream-sage inner tissue paper peeking along the upper rim
+        const t0 = p(0.16, 0.14);
+        const t1 = p(0.38, 0.01);
+        const t2 = p(0.55, 0.05);
+        const t3 = p(0.50, 0.24);
+        const t4 = p(0.18, 0.34);
+        const tisG = sCtx.createLinearGradient(t1.x, t1.y, t4.x, t4.y);
+        tisG.addColorStop(0, 'rgba(218, 224, 188, 0.32)');
+        tisG.addColorStop(1, 'rgba(72, 86, 46, 0.06)');
+        sCtx.fillStyle = tisG;
+        sCtx.beginPath();
+        sCtx.moveTo(t0.x, t0.y);
+        sCtx.quadraticCurveTo(t1.x, t1.y, t2.x, t2.y);
+        sCtx.lineTo(t3.x, t3.y);
+        sCtx.lineTo(t4.x, t4.y);
+        sCtx.closePath();
+        sCtx.fill();
+
+        // Lit upper-left wrapper cuff edge catching studio key light
         const c0 = p(0.08, 0.22);
         const c1 = p(0.23, 0.00);
         const c2 = p(0.26, 0.08);
         const c3 = p(0.14, 0.30);
         const rimG = sCtx.createLinearGradient(c0.x, c1.y, c3.x, c3.y);
-        rimG.addColorStop(0, '#66743d');
+        rimG.addColorStop(0, '#6a7940');
         rimG.addColorStop(1, '#2f381a');
         sCtx.fillStyle = rimG;
         sCtx.beginPath();
@@ -749,13 +772,23 @@
         sCtx.quadraticCurveTo(b1.x, b1.y, b2.x, b2.y);
         sCtx.quadraticCurveTo(b3.x, b3.y, b0.x, b0.y);
         sCtx.fill();
+
+        // Deep interior foliage shadow cavity behind blooms for strong 3D depth
+        const cav = p(0.32, 0.48);
+        const cavG = sCtx.createRadialGradient(cav.x, cav.y, stageW * 0.04, cav.x, cav.y, stageW * 0.26);
+        cavG.addColorStop(0, 'rgba(10, 18, 7, 0.72)');
+        cavG.addColorStop(1, 'rgba(10, 18, 7, 0)');
+        sCtx.fillStyle = cavG;
+        sCtx.beginPath();
+        sCtx.ellipse(cav.x, cav.y, stageW * 0.24, stageH * 0.34, -0.1, 0, Math.PI * 2);
+        sCtx.fill();
       }
 
       function drawFrontOliveWrapper(t) {
         const shimmer = Math.sin(t * 1.05) * 0.08;
         const p = (x, y, d) => toScene(x, y, d, t, 0.5);
 
-        // --- 1. Cut stems peeking out from far-right gathered opening ---
+        // 1. Cut stems peeking out from far-right gathered opening
         const st0 = p(0.90, 0.52, 0.55);
         const st1 = p(0.96, 0.50, 0.55);
         const st2 = p(0.95, 0.80, 0.55);
@@ -769,8 +802,8 @@
         sCtx.closePath();
         sCtx.fill();
 
-        for (let i = 0; i < 6; i++) {
-          const sy = 0.55 + i * 0.042;
+        for (let i = 0; i < 7; i++) {
+          const sy = 0.54 + i * 0.038;
           const sp = p(0.945 - (i % 2) * 0.008, sy, 0.56);
           sCtx.fillStyle = i % 2 === 0 ? '#d8e0b8' : '#a8ba82';
           sCtx.beginPath();
@@ -778,7 +811,7 @@
           sCtx.fill();
         }
 
-        // --- 2. Right-side gathered conical handle (crinkled olive paper) ---
+        // 2. Right-side gathered conical handle (crinkled olive paper)
         const h0 = p(0.64, 0.42, 0.68);
         const h1 = p(0.86, 0.38, 0.68);
         const h2 = p(0.96, 0.48, 0.68);
@@ -788,7 +821,7 @@
 
         const handleGrad = sCtx.createLinearGradient(h1.x, h1.y, h4.x, h3.y);
         handleGrad.addColorStop(0.0, '#7c8a4c');
-        handleGrad.addColorStop(0.32 + shimmer * 0.25, '#8e9a5b');
+        handleGrad.addColorStop(0.32 + shimmer * 0.25, '#919e5e');
         handleGrad.addColorStop(0.62, '#5a6735');
         handleGrad.addColorStop(1.0, '#2a3317');
 
@@ -807,7 +840,7 @@
         const fl2 = p(0.95, 0.62, 0.70);
         const fl3 = p(0.76, 0.68, 0.70);
         const flapGrad = sCtx.createLinearGradient(fl0.x, fl0.y, fl2.x, fl3.y);
-        flapGrad.addColorStop(0, '#96a262');
+        flapGrad.addColorStop(0, '#9aa666');
         flapGrad.addColorStop(0.5, '#6c7942');
         flapGrad.addColorStop(1, '#3b4522');
         sCtx.fillStyle = flapGrad;
@@ -819,13 +852,15 @@
         sCtx.closePath();
         sCtx.fill();
 
-        // Subtle procedural paper crinkle facets on the right handle
+        // Crisp paper crinkle facets on the right handle
         const crinkleCoords = [
           [0.78, 0.48, 0.85, 0.56, 0.76, 0.59],
           [0.84, 0.46, 0.92, 0.54, 0.86, 0.61],
           [0.80, 0.64, 0.90, 0.68, 0.84, 0.78],
           [0.74, 0.72, 0.82, 0.76, 0.76, 0.84],
-          [0.86, 0.68, 0.93, 0.74, 0.88, 0.82]
+          [0.86, 0.68, 0.93, 0.74, 0.88, 0.82],
+          [0.72, 0.56, 0.79, 0.62, 0.71, 0.67],
+          [0.82, 0.55, 0.90, 0.60, 0.83, 0.65]
         ];
         for (let i = 0; i < crinkleCoords.length; i++) {
           const cc = crinkleCoords[i];
@@ -833,8 +868,8 @@
           const cB = p(cc[2], cc[3], 0.71);
           const cC = p(cc[4], cc[5], 0.71);
           sCtx.fillStyle = i % 2 === 0
-            ? 'rgba(164, 176, 112, 0.24)'
-            : 'rgba(24, 30, 12, 0.34)';
+            ? 'rgba(170, 184, 118, 0.28)'
+            : 'rgba(22, 28, 10, 0.36)';
           sCtx.beginPath();
           sCtx.moveTo(cA.x, cA.y);
           sCtx.lineTo(cB.x, cB.y);
@@ -843,32 +878,27 @@
           sCtx.fill();
         }
 
-        // --- 3. Sculpted multi-layered olive paper pleats sweeping around the blooms ---
+        // 3. Sculpted multi-layered olive paper pleats sweeping around the blooms
         const folds = [
-          // Tall dramatic upper-right pleated flare
           {
             pts: [[0.54, 0.00], [0.64, 0.04], [0.68, 0.34], [0.60, 0.58], [0.51, 0.44], [0.54, 0.16]],
-            c0: '#98a566', c1: '#68763e', c2: '#2d3618', depth: 0.74
+            c0: '#9ca96a', c1: '#68763e', c2: '#2d3618', depth: 0.74
           },
-          // Outer sweeping right-hand sculptural fold
           {
             pts: [[0.59, 0.14], [0.66, 0.28], [0.64, 0.66], [0.55, 0.82], [0.47, 0.66], [0.52, 0.36]],
-            c0: '#8a9758', c1: '#596634', c2: '#202711', depth: 0.78
+            c0: '#8e9b5c', c1: '#596634', c2: '#202711', depth: 0.78
           },
-          // Deep shadowed inner crease fold
           {
             pts: [[0.52, 0.22], [0.57, 0.42], [0.54, 0.76], [0.44, 0.90], [0.41, 0.72], [0.47, 0.44]],
-            c0: '#6e7c44', c1: '#3f4a23', c2: '#181e0c', depth: 0.80
+            c0: '#728048', c1: '#3f4a23', c2: '#181e0c', depth: 0.80
           },
-          // Iconic curved S-fold sweeping from lower-center up to the gathered waist
           {
             pts: [[0.47, 0.38], [0.54, 0.54], [0.50, 0.82], [0.32, 0.96], [0.31, 0.84], [0.43, 0.64]],
-            c0: '#849154', c1: '#53602f', c2: '#1f2610', depth: 0.82
+            c0: '#889558', c1: '#53602f', c2: '#1f2610', depth: 0.82
           },
-          // Foreground crisp highlight pleat next to bow
           {
             pts: [[0.56, 0.40], [0.63, 0.46], [0.61, 0.74], [0.50, 0.88], [0.46, 0.76], [0.53, 0.54]],
-            c0: '#94a262', c1: '#616e3a', c2: '#252d14', depth: 0.84
+            c0: '#98a666', c1: '#616e3a', c2: '#252d14', depth: 0.84
           }
         ];
 
@@ -894,17 +924,17 @@
           sCtx.closePath();
           sCtx.fill();
 
-          // Soft specular ridge highlight along the leading crest of each fold
-          sCtx.strokeStyle = 'rgba(182, 194, 126, 0.26)';
-          sCtx.lineWidth = Math.max(0.9, stageW * 0.004);
+          // Specular ridge highlight along leading crest
+          sCtx.strokeStyle = 'rgba(188, 200, 134, 0.32)';
+          sCtx.lineWidth = Math.max(1.2, stageW * 0.0032);
           sCtx.beginPath();
           sCtx.moveTo(pts[0].x, pts[0].y);
           sCtx.quadraticCurveTo(pts[1].x, pts[1].y, pts[2].x, pts[2].y);
           sCtx.stroke();
 
           // Deep shadow crease along trailing inner edge
-          sCtx.strokeStyle = 'rgba(12, 16, 6, 0.52)';
-          sCtx.lineWidth = Math.max(1.0, stageW * 0.005);
+          sCtx.strokeStyle = 'rgba(10, 14, 5, 0.58)';
+          sCtx.lineWidth = Math.max(1.4, stageW * 0.0042);
           sCtx.beginPath();
           sCtx.moveTo(pts[4].x, pts[4].y);
           sCtx.quadraticCurveTo(pts[5].x, pts[5].y, pts[0].x, pts[0].y);
@@ -913,7 +943,7 @@
       }
 
       /* ========================================================================
-         8. FOLIAGE LEAVES, UNOPENED LILY BUDS & BABY'S BREATH CLUSTERS
+         8. DUAL-SHADED LEAVES, BLUSH-TIPPED LILY BUDS & LACY BABY'S BREATH
          ======================================================================== */
       function drawLeaves(t) {
         for (let i = 0; i < LEAVES.length; i++) {
@@ -926,25 +956,38 @@
           sCtx.translate(pos.x, pos.y);
           sCtx.rotate(lf.ang + Math.sin(t * 0.9 + lf.phase) * 0.03);
 
-          const g = sCtx.createLinearGradient(0, 0, len, 0);
           const bright = lf.shade;
-          g.addColorStop(0, bright > 0.5 ? '#1b3516' : '#132610');
-          g.addColorStop(0.55, bright > 0.5 ? '#355c24' : '#24451b');
-          g.addColorStop(1, bright > 0.5 ? '#4e7832' : '#315722');
 
-          sCtx.fillStyle = g;
+          // Lit upper half of lance leaf
+          const gTop = sCtx.createLinearGradient(0, -wid, len, 0);
+          gTop.addColorStop(0, bright > 0.5 ? '#203e1a' : '#162d12');
+          gTop.addColorStop(0.55, bright > 0.5 ? '#3e682a' : '#2a4f1f');
+          gTop.addColorStop(1, bright > 0.5 ? '#588639' : '#3a6428');
+          sCtx.fillStyle = gTop;
           sCtx.beginPath();
           sCtx.moveTo(0, 0);
           sCtx.quadraticCurveTo(len * 0.46, -wid, len, 0);
-          sCtx.quadraticCurveTo(len * 0.46, wid, 0, 0);
+          sCtx.closePath();
           sCtx.fill();
 
-          // Subtle leaf midrib
-          sCtx.strokeStyle = 'rgba(130, 174, 86, 0.25)';
-          sCtx.lineWidth = Math.max(0.6, stageW * 0.0018);
+          // Shadowed lower half of lance leaf for 3D V-fold
+          const gBot = sCtx.createLinearGradient(0, 0, len, wid);
+          gBot.addColorStop(0, '#10200c');
+          gBot.addColorStop(0.6, bright > 0.5 ? '#24441a' : '#1a3413');
+          gBot.addColorStop(1, bright > 0.5 ? '#3b6225' : '#28491b');
+          sCtx.fillStyle = gBot;
           sCtx.beginPath();
-          sCtx.moveTo(len * 0.1, 0);
-          sCtx.lineTo(len * 0.88, 0);
+          sCtx.moveTo(0, 0);
+          sCtx.quadraticCurveTo(len * 0.46, wid, len, 0);
+          sCtx.closePath();
+          sCtx.fill();
+
+          // Crisp luminous midrib
+          sCtx.strokeStyle = 'rgba(146, 192, 98, 0.34)';
+          sCtx.lineWidth = Math.max(0.8, stageW * 0.0014);
+          sCtx.beginPath();
+          sCtx.moveTo(len * 0.08, 0);
+          sCtx.lineTo(len * 0.90, 0);
           sCtx.stroke();
 
           sCtx.restore();
@@ -956,7 +999,7 @@
           const b = BUDS[i];
           const pos = toScene(b.x, b.y, b.depth, t, b.phase);
           const len = b.len * stageW;
-          const wid = len * 0.25;
+          const wid = len * 0.24;
 
           sCtx.save();
           sCtx.translate(pos.x, pos.y);
@@ -964,18 +1007,18 @@
 
           // Slender green stem base
           sCtx.strokeStyle = '#3a5922';
-          sCtx.lineWidth = Math.max(1.0, wid * 0.34);
+          sCtx.lineWidth = Math.max(1.4, wid * 0.30);
           sCtx.beginPath();
           sCtx.moveTo(-len * 0.35, 0);
           sCtx.lineTo(0, 0);
           sCtx.stroke();
 
-          // Ribbed lime-green tapered lily bud body
+          // Ribbed lime-green tapered bud with optional blush-pink tip
           const bg = sCtx.createLinearGradient(0, -wid, len, wid);
           bg.addColorStop(0.0, '#4f6e28');
           bg.addColorStop(0.45, '#9cb55a');
-          bg.addColorStop(0.82, '#c8d684');
-          bg.addColorStop(1.0, '#6a8236');
+          bg.addColorStop(0.80, b.blush ? '#dfc2be' : '#cedc8a');
+          bg.addColorStop(1.0, b.blush ? '#c98896' : '#76903e');
 
           sCtx.fillStyle = bg;
           sCtx.beginPath();
@@ -984,12 +1027,18 @@
           sCtx.bezierCurveTo(len * 0.72, wid * 0.85, len * 0.28, wid * 1.15, 0, 0);
           sCtx.fill();
 
-          // Crisp longitudinal bud ridge highlights
-          sCtx.strokeStyle = 'rgba(232, 240, 180, 0.42)';
-          sCtx.lineWidth = Math.max(0.6, wid * 0.14);
+          // Longitudinal bud ridge highlight & shadow seam
+          sCtx.strokeStyle = 'rgba(238, 246, 196, 0.48)';
+          sCtx.lineWidth = Math.max(0.8, wid * 0.12);
           sCtx.beginPath();
-          sCtx.moveTo(len * 0.08, -wid * 0.16);
-          sCtx.quadraticCurveTo(len * 0.50, -wid * 0.45, len * 0.94, 0);
+          sCtx.moveTo(len * 0.08, -wid * 0.18);
+          sCtx.quadraticCurveTo(len * 0.50, -wid * 0.46, len * 0.94, 0);
+          sCtx.stroke();
+
+          sCtx.strokeStyle = 'rgba(42, 62, 18, 0.45)';
+          sCtx.beginPath();
+          sCtx.moveTo(len * 0.10, wid * 0.16);
+          sCtx.quadraticCurveTo(len * 0.50, wid * 0.38, len * 0.92, 0);
           sCtx.stroke();
 
           sCtx.restore();
@@ -997,9 +1046,9 @@
       }
 
       function drawBabysBreathList(list, t) {
-        // Draw delicate dark-green micro-stems first
-        sCtx.strokeStyle = 'rgba(46, 74, 34, 0.45)';
-        sCtx.lineWidth = Math.max(0.45, stageW * 0.0014);
+        // Delicate branching panicle micro-stems
+        sCtx.strokeStyle = 'rgba(54, 86, 40, 0.44)';
+        sCtx.lineWidth = Math.max(0.7, stageW * 0.0010);
         sCtx.beginPath();
         for (let i = 0; i < list.length; i++) {
           const sp = list[i];
@@ -1009,27 +1058,46 @@
         }
         sCtx.stroke();
 
-        // Draw tiny airy white & warm-cream gypsophila florets with subtle twinkle
+        // Tiny lacy 5-petal rosettes & unopened sage pinhead buds
         for (let i = 0; i < list.length; i++) {
           const sp = list[i];
           const pos = toScene(sp.x, sp.y, sp.depth, t, sp.twinklePhase);
           const twinkle = 0.78 + 0.22 * Math.sin(t * sp.twinkleSpeed + sp.twinklePhase);
-          const rad = Math.max(0.95, sp.r * stageW * (0.92 + 0.16 * twinkle));
+          const rad = Math.max(1.5, sp.r * stageW * (0.92 + 0.16 * twinkle));
 
-          const cr = Math.min(255, Math.floor((232 + 23 * twinkle)));
-          const cg = Math.min(255, Math.floor((230 + 22 * twinkle - sp.warm * 6)));
-          const cb = Math.min(255, Math.floor((222 + 26 * twinkle - sp.warm * 14)));
-
-          sCtx.fillStyle = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
-          sCtx.beginPath();
-          sCtx.arc(pos.x, pos.y, rad, 0, Math.PI * 2);
-          sCtx.fill();
-
-          // Tiny bright ivory star-center on larger foreground florets
-          if (rad > 1.7) {
-            sCtx.fillStyle = 'rgba(255, 255, 248, 0.92)';
+          if (sp.isBud) {
+            sCtx.fillStyle = '#9bb078';
             sCtx.beginPath();
-            sCtx.arc(pos.x - rad * 0.18, pos.y - rad * 0.18, rad * 0.46, 0, Math.PI * 2);
+            sCtx.arc(pos.x, pos.y, rad * 0.72, 0, Math.PI * 2);
+            sCtx.fill();
+            continue;
+          }
+
+          const cr = Math.min(255, Math.floor(234 + 21 * twinkle));
+          const cg = Math.min(255, Math.floor(232 + 20 * twinkle - sp.warm * 6));
+          const cb = Math.min(255, Math.floor(224 + 24 * twinkle - sp.warm * 14));
+          sCtx.fillStyle = 'rgb(' + cr + ',' + cg + ',' + cb + ')';
+
+          if (rad > 2.6) {
+            // 5-petal micro-rosette silhouette for larger foreground florets
+            sCtx.beginPath();
+            for (let pIdx = 0; pIdx < 5; pIdx++) {
+              const pa = (pIdx * Math.PI * 2) / 5 + sp.twinklePhase;
+              const px = pos.x + Math.cos(pa) * rad * 0.48;
+              const py = pos.y + Math.sin(pa) * rad * 0.48;
+              sCtx.moveTo(px + rad * 0.44, py);
+              sCtx.arc(px, py, rad * 0.44, 0, Math.PI * 2);
+            }
+            sCtx.fill();
+
+            // Tiny warm-ivory center dot
+            sCtx.fillStyle = 'rgba(240, 232, 184, 0.90)';
+            sCtx.beginPath();
+            sCtx.arc(pos.x, pos.y, rad * 0.26, 0, Math.PI * 2);
+            sCtx.fill();
+          } else {
+            sCtx.beginPath();
+            sCtx.arc(pos.x, pos.y, rad, 0, Math.PI * 2);
             sCtx.fill();
           }
         }
@@ -1051,16 +1119,16 @@
         sCtx.scale(1.0, lily.tiltY);
 
         // Soft cast shadow behind the bloom so it pops in 3D from the foliage
-        sCtx.fillStyle = 'rgba(8, 14, 6, 0.46)';
+        sCtx.fillStyle = 'rgba(6, 12, 5, 0.50)';
         sCtx.beginPath();
-        sCtx.arc(R * 0.08, R * 0.10, R * 0.86, 0, Math.PI * 2);
+        sCtx.arc(R * 0.08, R * 0.10, R * 0.88, 0, Math.PI * 2);
         sCtx.fill();
 
         // Two passes: 3 outer petals (pass 0) then 3 inner overlapping petals (pass 1)
         for (let pass = 0; pass < 2; pass++) {
           const isInner = pass === 1;
-          const pLen = isInner ? R * 0.98 : R * 1.06;
-          const pWid = isInner ? R * 0.34 : R * 0.29;
+          const pLen = isInner ? R * 0.98 : R * 1.08;
+          const pWid = isInner ? R * 0.35 : R * 0.29;
 
           for (let k = 0; k < 3; k++) {
             const ang = (k * Math.PI * 2) / 3 + (isInner ? Math.PI / 3 : 0);
@@ -1068,57 +1136,79 @@
             sCtx.save();
             sCtx.rotate(ang);
 
-            // Directional shading per petal based on upper-left studio light
             const worldAng = ang + lily.rot;
-            const lightDot = Math.cos(worldAng + 2.35) * 0.5 + 0.5; // 1 = facing upper-left key
+            const lightDot = Math.cos(worldAng + 2.35) * 0.5 + 0.5;
 
             const grad = sCtx.createLinearGradient(0, 0, pLen, 0);
             if (isPink) {
-              // Soft blush-pink petals with deeper rose-pink throat veining
               const hi = isInner ? 1.0 : 0.92;
-              grad.addColorStop(0.00, '#8f3a4e');
-              grad.addColorStop(0.24, '#c46b80');
-              grad.addColorStop(0.58, lightDot > 0.45 ? '#ebb9c4' : '#d69aa8');
-              grad.addColorStop(0.90, hi > 0.95 ? '#f5d6dd' : '#e4b7c2');
-              grad.addColorStop(1.00, '#d89eae');
+              grad.addColorStop(0.00, '#893348');
+              grad.addColorStop(0.24, '#c4687d');
+              grad.addColorStop(0.56, lightDot > 0.45 ? '#eebbc6' : '#d89ca9');
+              grad.addColorStop(0.90, hi > 0.95 ? '#f8dce2' : '#e6bac4');
+              grad.addColorStop(1.00, '#dba0b0');
             } else {
-              // Creamy ivory-white petals with pale chartreuse-green throats
               const hi = isInner ? 1.0 : 0.92;
-              grad.addColorStop(0.00, '#8d9b44');
+              grad.addColorStop(0.00, '#89983f');
               grad.addColorStop(0.24, '#cbd28a');
-              grad.addColorStop(0.56, lightDot > 0.45 ? '#f5f2dc' : '#dfd9be');
-              grad.addColorStop(0.90, hi > 0.95 ? '#fcfaf0' : '#ece7d2');
-              grad.addColorStop(1.00, '#ded7bc');
+              grad.addColorStop(0.56, lightDot > 0.45 ? '#f7f4de' : '#e1dbc0');
+              grad.addColorStop(0.90, hi > 0.95 ? '#fefcf4' : '#eee9d4');
+              grad.addColorStop(1.00, '#dfd8be');
             }
 
-            // Sculpted pointed star-lily petal silhouette with gentle recurve
+            // Sculpted pointed star-lily petal silhouette
             sCtx.fillStyle = grad;
             sCtx.beginPath();
             sCtx.moveTo(0, 0);
             sCtx.bezierCurveTo(
-              pLen * 0.24, -pWid * 1.05,
+              pLen * 0.24, -pWid * 1.06,
               pLen * 0.68, -pWid * 0.92,
               pLen, 0
             );
             sCtx.bezierCurveTo(
               pLen * 0.68, pWid * 0.92,
-              pLen * 0.24, pWid * 1.05,
+              pLen * 0.24, pWid * 1.06,
               0, 0
             );
             sCtx.fill();
 
-            // Subtle dark outline crease on inner overlap for crisp 3D petal separation
+            // Sunlit translucent petal rim on key-facing edge
             sCtx.strokeStyle = isPink
-              ? 'rgba(110, 44, 62, 0.24)'
-              : 'rgba(116, 122, 76, 0.22)';
-            sCtx.lineWidth = Math.max(0.6, R * 0.018);
+              ? 'rgba(255, 238, 242, 0.34)'
+              : 'rgba(255, 255, 248, 0.40)';
+            sCtx.lineWidth = Math.max(0.8, R * 0.015);
+            sCtx.beginPath();
+            sCtx.moveTo(pLen * 0.14, -pWid * 0.25);
+            sCtx.bezierCurveTo(pLen * 0.34, -pWid * 0.98, pLen * 0.70, -pWid * 0.86, pLen, 0);
             sCtx.stroke();
 
-            // Central midrib groove highlight & delicate throat veining
+            // Subtle dark overlap crease on trailing edge
             sCtx.strokeStyle = isPink
-              ? 'rgba(255, 232, 238, 0.50)'
-              : 'rgba(255, 255, 245, 0.58)';
-            sCtx.lineWidth = Math.max(0.6, R * 0.024);
+              ? 'rgba(104, 38, 56, 0.26)'
+              : 'rgba(110, 118, 70, 0.24)';
+            sCtx.lineWidth = Math.max(0.8, R * 0.016);
+            sCtx.beginPath();
+            sCtx.moveTo(0, 0);
+            sCtx.bezierCurveTo(pLen * 0.24, pWid * 1.06, pLen * 0.68, pWid * 0.92, pLen, 0);
+            sCtx.stroke();
+
+            // Parallel flanking botanical veins
+            sCtx.strokeStyle = isPink
+              ? 'rgba(168, 72, 96, 0.22)'
+              : 'rgba(154, 166, 92, 0.22)';
+            sCtx.lineWidth = Math.max(0.6, R * 0.012);
+            sCtx.beginPath();
+            sCtx.moveTo(pLen * 0.12, -pWid * 0.14);
+            sCtx.quadraticCurveTo(pLen * 0.48, -pWid * 0.42, pLen * 0.84, -pWid * 0.08);
+            sCtx.moveTo(pLen * 0.12, pWid * 0.14);
+            sCtx.quadraticCurveTo(pLen * 0.48, pWid * 0.42, pLen * 0.84, pWid * 0.08);
+            sCtx.stroke();
+
+            // Central midrib groove highlight
+            sCtx.strokeStyle = isPink
+              ? 'rgba(255, 234, 240, 0.56)'
+              : 'rgba(255, 255, 246, 0.62)';
+            sCtx.lineWidth = Math.max(0.8, R * 0.022);
             sCtx.beginPath();
             sCtx.moveTo(pLen * 0.16, 0);
             sCtx.lineTo(pLen * 0.86, 0);
@@ -1126,62 +1216,112 @@
 
             // Deeper throat vein line near the lily center
             sCtx.strokeStyle = isPink
-              ? 'rgba(148, 48, 74, 0.48)'
-              : 'rgba(128, 146, 56, 0.45)';
-            sCtx.lineWidth = Math.max(0.6, R * 0.022);
+              ? 'rgba(142, 42, 68, 0.52)'
+              : 'rgba(122, 142, 50, 0.48)';
+            sCtx.lineWidth = Math.max(0.8, R * 0.020);
             sCtx.beginPath();
             sCtx.moveTo(pLen * 0.04, 0);
-            sCtx.lineTo(pLen * 0.42, 0);
+            sCtx.lineTo(pLen * 0.44, 0);
             sCtx.stroke();
+
+            // Botanical throat papillae freckles/speckles
+            if (R > 26) {
+              sCtx.fillStyle = isPink
+                ? 'rgba(126, 28, 56, 0.55)'
+                : 'rgba(120, 114, 42, 0.42)';
+              for (let f = 0; f < 5; f++) {
+                const fx = pLen * (0.20 + f * 0.065);
+                const fy = ((f % 2 === 0 ? 1 : -1) * pWid * (0.16 + (f % 3) * 0.08));
+                sCtx.beginPath();
+                sCtx.arc(fx, fy, Math.max(0.9, R * 0.015), 0, Math.PI * 2);
+                sCtx.fill();
+              }
+            }
+
+            // Glistening morning dewdrop on foreground hero petal
+            if (lily.dew && isInner && k === 0 && R > 34) {
+              const dx = pLen * 0.58;
+              const dy = -pWid * 0.24;
+              const dr = Math.max(1.8, R * 0.036);
+              sCtx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+              sCtx.beginPath();
+              sCtx.arc(dx, dy, dr, 0, Math.PI * 2);
+              sCtx.fill();
+              sCtx.fillStyle = 'rgba(120, 130, 110, 0.35)';
+              sCtx.beginPath();
+              sCtx.arc(dx + dr * 0.3, dy + dr * 0.3, dr * 0.65, 0, Math.PI * 2);
+              sCtx.fill();
+            }
 
             sCtx.restore();
           }
         }
 
         // Deep shadowed star-trumpet throat core
-        const throatG = sCtx.createRadialGradient(0, 0, 0, 0, 0, R * 0.28);
+        const throatG = sCtx.createRadialGradient(0, 0, 0, 0, 0, R * 0.29);
         if (isPink) {
-          throatG.addColorStop(0, '#5a1e2e');
+          throatG.addColorStop(0, '#541a2a');
           throatG.addColorStop(0.6, 'rgba(154, 64, 86, 0.72)');
           throatG.addColorStop(1, 'rgba(154, 64, 86, 0)');
         } else {
-          throatG.addColorStop(0, '#5d6b24');
+          throatG.addColorStop(0, '#586620');
           throatG.addColorStop(0.6, 'rgba(166, 180, 88, 0.72)');
           throatG.addColorStop(1, 'rgba(166, 180, 88, 0)');
         }
         sCtx.fillStyle = throatG;
         sCtx.beginPath();
-        sCtx.arc(0, 0, R * 0.28, 0, Math.PI * 2);
+        sCtx.arc(0, 0, R * 0.29, 0, Math.PI * 2);
         sCtx.fill();
 
-        // 5-6 Slender curving stamens tipped with warm rust/amber pollen anthers
-        const stamenCount = 6;
-        for (let i = 0; i < stamenCount; i++) {
-          const sa = (i / stamenCount) * Math.PI * 2 + 0.35;
-          const sLen = R * (0.36 + (i % 2) * 0.08);
+        // 6 Slender curving stamens with two-tone rust-amber pollen anthers
+        for (let i = 0; i < 6; i++) {
+          const sa = (i / 6) * Math.PI * 2 + 0.35;
+          const sLen = R * (0.37 + (i % 2) * 0.08);
           const ctrlX = Math.cos(sa - 0.18) * sLen * 0.55;
           const ctrlY = Math.sin(sa - 0.18) * sLen * 0.55;
           const tipX = Math.cos(sa) * sLen;
           const tipY = Math.sin(sa) * sLen;
 
-          // Pale green-ivory filament
-          sCtx.strokeStyle = isPink ? '#d8c4a6' : '#c4ce82';
-          sCtx.lineWidth = Math.max(0.65, R * 0.022);
+          sCtx.strokeStyle = isPink ? '#dcc8aa' : '#c6d084';
+          sCtx.lineWidth = Math.max(0.9, R * 0.020);
           sCtx.beginPath();
           sCtx.moveTo(0, 0);
           sCtx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
           sCtx.stroke();
 
-          // Warm rust-amber pollen anther
           sCtx.save();
           sCtx.translate(tipX, tipY);
           sCtx.rotate(sa + 0.6);
-          sCtx.fillStyle = i % 2 === 0 ? '#a84b1e' : '#cc702a';
+          const aRx = Math.max(1.8, R * 0.068);
+          const aRy = Math.max(0.9, R * 0.028);
+          sCtx.fillStyle = i % 2 === 0 ? '#a4461a' : '#c86a26';
           sCtx.beginPath();
-          sCtx.ellipse(0, 0, Math.max(1.2, R * 0.068), Math.max(0.7, R * 0.028), 0, 0, Math.PI * 2);
+          sCtx.ellipse(0, 0, aRx, aRy, 0, 0, Math.PI * 2);
+          sCtx.fill();
+
+          // Golden pollen dust highlight along anther top
+          sCtx.fillStyle = 'rgba(248, 198, 92, 0.65)';
+          sCtx.beginPath();
+          sCtx.ellipse(-aRx * 0.15, -aRy * 0.22, aRx * 0.55, aRy * 0.42, 0, 0, Math.PI * 2);
           sCtx.fill();
           sCtx.restore();
         }
+
+        // Protruding central green-ivory pistil & trilobed stigma
+        const pAng = -0.45 + lily.phase * 0.1;
+        const pTipX = Math.cos(pAng) * R * 0.26;
+        const pTipY = Math.sin(pAng) * R * 0.26;
+        sCtx.strokeStyle = '#b4c878';
+        sCtx.lineWidth = Math.max(1.1, R * 0.024);
+        sCtx.beginPath();
+        sCtx.moveTo(0, 0);
+        sCtx.lineTo(pTipX, pTipY);
+        sCtx.stroke();
+
+        sCtx.fillStyle = '#dde69c';
+        sCtx.beginPath();
+        sCtx.arc(pTipX, pTipY, Math.max(1.4, R * 0.036), 0, Math.PI * 2);
+        sCtx.fill();
 
         sCtx.restore();
       }
@@ -1202,7 +1342,7 @@
         sCtx.ellipse(knot.x + stageW * 0.01, knot.y + stageH * 0.04, stageW * 0.11, stageH * 0.18, -0.15, 0, Math.PI * 2);
         sCtx.fill();
 
-        // --- A. Left/Lower Flowing Satin Tail (draping down to the tabletop) ---
+        // A. Left/Lower Flowing Satin Tail
         const lt0 = p(0.665, 0.52, 0.88);
         const lt1 = p(0.700, 0.52, 0.88);
         const lt2 = p(0.745 + wave1, 0.78, 0.89);
@@ -1227,7 +1367,7 @@
         sCtx.closePath();
         sCtx.fill();
 
-        // --- B. Second Flowing Satin Tail (sweeping down-right under the hero tail) ---
+        // B. Second Flowing Satin Tail
         const mt0 = p(0.695, 0.53, 0.89);
         const mt1 = p(0.725, 0.53, 0.89);
         const mt2 = p(0.825 + wave2, 0.82, 0.90);
@@ -1251,7 +1391,7 @@
         sCtx.closePath();
         sCtx.fill();
 
-        // --- C. Hero Angled Right Satin Ribbon Tail (clean, lustrous blank satin) ---
+        // C. Hero Angled Right Satin Ribbon Tail (clean, blank olive satin)
         const rtStart = p(0.695, 0.52, 0.92);
         const rtEnd   = p(0.915 + wave2 * 0.9, 0.79 + wave1 * 0.6, 0.94);
 
@@ -1265,11 +1405,10 @@
         sCtx.translate(rtStart.x, rtStart.y);
         sCtx.rotate(tailAng);
 
-        // Deep lustrous forest-olive satin ribbon band with diagonal silk sheen
         const rtGrad = sCtx.createLinearGradient(0, -halfW, tailLen, halfW);
         rtGrad.addColorStop(0.00, '#24351e');
         rtGrad.addColorStop(0.28, '#3f5733');
-        rtGrad.addColorStop(0.52 + Math.sin(t * 1.4) * 0.08, '#627d4e');
+        rtGrad.addColorStop(0.52 + Math.sin(t * 1.4) * 0.08, '#668252');
         rtGrad.addColorStop(0.76, '#384e2d');
         rtGrad.addColorStop(1.00, '#20301b');
 
@@ -1277,15 +1416,14 @@
         sCtx.beginPath();
         sCtx.moveTo(0, -halfW * 0.72);
         sCtx.lineTo(tailLen, -halfW * 1.05);
-        // Classic diagonal florist ribbon cut at the tip
         sCtx.lineTo(tailLen - halfW * 1.15, halfW * 1.05);
         sCtx.lineTo(0, halfW * 0.72);
         sCtx.closePath();
         sCtx.fill();
 
-        // Subtle satin woven edge highlights
-        sCtx.strokeStyle = 'rgba(146, 174, 122, 0.42)';
-        sCtx.lineWidth = Math.max(0.8, stageW * 0.0022);
+        // Satin woven edge highlights
+        sCtx.strokeStyle = 'rgba(154, 182, 130, 0.45)';
+        sCtx.lineWidth = Math.max(1.0, stageW * 0.0020);
         sCtx.beginPath();
         sCtx.moveTo(0, -halfW * 0.70);
         sCtx.lineTo(tailLen * 0.98, -halfW * 1.02);
@@ -1293,9 +1431,9 @@
         sCtx.lineTo(tailLen - halfW * 1.12, halfW * 1.02);
         sCtx.stroke();
 
-        // Soft animated specular silk crease along the clean satin tail
-        sCtx.strokeStyle = 'rgba(176, 204, 148, 0.22)';
-        sCtx.lineWidth = Math.max(1.0, halfW * 0.28);
+        // Animated specular silk sheen crease along the clean satin tail
+        sCtx.strokeStyle = 'rgba(182, 210, 154, 0.24)';
+        sCtx.lineWidth = Math.max(1.5, halfW * 0.26);
         sCtx.beginPath();
         sCtx.moveTo(tailLen * 0.08, -halfW * 0.14);
         sCtx.quadraticCurveTo(tailLen * 0.50, Math.sin(t * 1.3) * halfW * 0.18, tailLen * 0.86, halfW * 0.08);
@@ -1303,18 +1441,13 @@
 
         sCtx.restore();
 
-        // --- D. Lush Multi-Loop Satin Bow at the Gathered Waist ---
+        // D. Lush Multi-Loop Satin Bow with Pinched Tension Pleats
         const loops = [
-          // Upper-right large satin loop
-          { dx: 0.055, dy: -0.105, rx: 0.056, ry: 0.088, ang:  0.42, hi: '#6a8456', lo: '#24341e' },
-          // Upper-left large satin loop
-          { dx: -0.020, dy: -0.115, rx: 0.048, ry: 0.084, ang: -0.24, hi: '#5a7347', lo: '#1d2b18' },
-          // Mid-right broad bow loop
-          { dx: 0.072, dy: -0.008, rx: 0.068, ry: 0.054, ang:  0.10, hi: '#6f8a5a', lo: '#263820' },
-          // Lower-left tucked satin loop
-          { dx: -0.052, dy:  0.055, rx: 0.058, ry: 0.046, ang: -0.48, hi: '#5f784c', lo: '#1f2e19' },
-          // Lower-left inner loop
-          { dx: -0.044, dy: -0.015, rx: 0.052, ry: 0.042, ang:  0.22, hi: '#4b633b', lo: '#192615' }
+          { dx: 0.055,  dy: -0.105, rx: 0.056, ry: 0.088, ang:  0.42, hi: '#6e885a', lo: '#24341e' },
+          { dx: -0.020, dy: -0.115, rx: 0.048, ry: 0.084, ang: -0.24, hi: '#5e774b', lo: '#1d2b18' },
+          { dx: 0.072,  dy: -0.008, rx: 0.068, ry: 0.054, ang:  0.10, hi: '#738e5e', lo: '#263820' },
+          { dx: -0.052, dy:  0.055, rx: 0.058, ry: 0.046, ang: -0.48, hi: '#637c50', lo: '#1f2e19' },
+          { dx: -0.044, dy: -0.015, rx: 0.052, ry: 0.042, ang:  0.22, hi: '#4f673f', lo: '#192615' }
         ];
 
         for (let i = 0; i < loops.length; i++) {
@@ -1338,15 +1471,15 @@
           sCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
           sCtx.fill();
 
-          // Dark hollow interior fold inside each bow loop for 3D volume
-          sCtx.fillStyle = 'rgba(10, 16, 8, 0.62)';
+          // Dark hollow interior fold inside each loop
+          sCtx.fillStyle = 'rgba(10, 16, 8, 0.64)';
           sCtx.beginPath();
           sCtx.ellipse(-rx * 0.12, ry * 0.08, rx * 0.48, ry * 0.34, 0, 0, Math.PI * 2);
           sCtx.fill();
 
           // Lustrous silk rim sheen
-          sCtx.strokeStyle = 'rgba(170, 198, 146, 0.36)';
-          sCtx.lineWidth = Math.max(0.8, stageW * 0.0024);
+          sCtx.strokeStyle = 'rgba(176, 204, 152, 0.40)';
+          sCtx.lineWidth = Math.max(1.0, stageW * 0.0022);
           sCtx.beginPath();
           sCtx.arc(0, 0, Math.min(rx, ry) * 0.88, -Math.PI * 0.85, -Math.PI * 0.1);
           sCtx.stroke();
@@ -1354,10 +1487,21 @@
           sCtx.restore();
         }
 
+        // Pinched satin tension pleats radiating from central knot
+        sCtx.strokeStyle = 'rgba(18, 28, 12, 0.55)';
+        sCtx.lineWidth = Math.max(1.0, stageW * 0.0018);
+        for (let c = 0; c < 6; c++) {
+          const ca = (c / 6) * Math.PI * 2 + 0.25;
+          sCtx.beginPath();
+          sCtx.moveTo(knot.x + Math.cos(ca) * stageW * 0.012, knot.y + Math.sin(ca) * stageH * 0.014);
+          sCtx.lineTo(knot.x + Math.cos(ca) * stageW * 0.048, knot.y + Math.sin(ca) * stageH * 0.056);
+          sCtx.stroke();
+        }
+
         // Central satin bow knot
         const knR = stageW * 0.026;
         const knG = sCtx.createRadialGradient(knot.x - knR * 0.3, knot.y - knR * 0.3, 0, knot.x, knot.y, knR * 1.2);
-        knG.addColorStop(0.0, '#7c9866');
+        knG.addColorStop(0.0, '#84a06e');
         knG.addColorStop(0.55, '#3b512f');
         knG.addColorStop(1.0, '#182413');
         sCtx.fillStyle = knG;
@@ -1380,9 +1524,9 @@
           const my = ((m.y + t * m.vy) % 1 + 1) % 1;
           const pulse = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(t * m.speed + m.phase), 1.6);
 
-          const x = mx * sw;
-          const y = my * sh;
-          const rad = Math.max(1.2, m.r * (isMoon ? 2.4 : 1.35));
+          const x = mx * paneW;
+          const y = my * paneH;
+          const rad = Math.max(2.0, m.r * (isMoon ? 2.2 : 1.25));
 
           const grad = sCtx.createRadialGradient(x, y, 0, x, y, rad);
           if (isMoon) {
@@ -1404,7 +1548,7 @@
       }
 
       /* ========================================================================
-         12. HYBRID HIGH-DENSITY ASCII RENDERING PIPELINE & SPARKLE PASS
+         12. EDGE-AWARE HIGH-DENSITY ASCII PIPELINE & SPARKLE PASS
          ======================================================================== */
       function renderAsciiAndOverlay(t) {
         const mode = state.mode;
@@ -1416,39 +1560,39 @@
           mode === 'mono'      ? '#070907' : '#080907';
         dCtx.fillRect(0, 0, paneW, paneH);
 
-        // 1. Soft atmospheric bloom underlayer (~32% alpha)
+        // 1. Soft atmospheric bloom underlayer (no ctx.filter for Safari/iframe reliability)
         dCtx.save();
         dCtx.imageSmoothingEnabled = true;
-        if (mode === 'mono') {
-          dCtx.globalAlpha = 0.16;
-          dCtx.filter = 'grayscale(100%) sepia(24%) hue-rotate(38deg)';
-        } else if (mode === 'moonlit') {
-          dCtx.globalAlpha = 0.30;
-          dCtx.filter = 'hue-rotate(155deg) saturate(85%) brightness(0.92)';
-        } else if (mode === 'candlelit') {
-          dCtx.globalAlpha = 0.34;
-          dCtx.filter = 'sepia(34%) saturate(135%) brightness(1.04)';
-        } else {
-          dCtx.globalAlpha = 0.32;
-        }
+        dCtx.globalAlpha = mode === 'mono' ? 0.14 : 0.30;
         dCtx.drawImage(sceneCanvas, 0, 0, sw, sh, 0, 0, paneW, paneH);
+        if (mode === 'moonlit') {
+          dCtx.globalAlpha = 0.24;
+          dCtx.fillStyle = '#0a1c3a';
+          dCtx.fillRect(0, 0, paneW, paneH);
+        } else if (mode === 'candlelit') {
+          dCtx.globalAlpha = 0.20;
+          dCtx.fillStyle = '#3a1a04';
+          dCtx.fillRect(0, 0, paneW, paneH);
+        }
         dCtx.restore();
 
-        // 2. Sample every 2x2 pixel block and print colored monospace ASCII glyphs
+        // 2. Sample every 2x2 pixel block with sub-cell edge detection & print colored ASCII glyphs
         const pixels = sCtx.getImageData(0, 0, sw, sh).data;
 
         dCtx.font = '600 ' + fontSize + 'px "Cascadia Code", "Fira Code", "Consolas", "Courier New", monospace';
-        dCtx.textBaseline = 'top';
-        dCtx.textAlign = 'left';
+        dCtx.textBaseline = 'middle';
+        dCtx.textAlign = 'center';
 
         let letterCount = 0;
         let lastColorKey = -1;
         const rowStride = sw << 2;
+        const halfCellW = cellW * 0.5;
+        const halfCellH = cellH * 0.5;
 
         for (let row = 0; row < rows; row++) {
           const sy0 = (row << 1) * rowStride;
           const sy1 = sy0 + rowStride;
-          const drawY = row * cellH;
+          const drawY = row * cellH + halfCellH;
 
           for (let col = 0; col < cols; col++) {
             const xOff = col << 3;
@@ -1457,12 +1601,17 @@
             const i01 = sy1 + xOff;
             const i11 = i01 + 4;
 
+            const l00 = (pixels[i00] * 77 + pixels[i00 + 1] * 150 + pixels[i00 + 2] * 29) >> 8;
+            const l10 = (pixels[i10] * 77 + pixels[i10 + 1] * 150 + pixels[i10 + 2] * 29) >> 8;
+            const l01 = (pixels[i01] * 77 + pixels[i01 + 1] * 150 + pixels[i01 + 2] * 29) >> 8;
+            const l11 = (pixels[i11] * 77 + pixels[i11 + 1] * 150 + pixels[i11 + 2] * 29) >> 8;
+
+            const lum = (l00 + l10 + l01 + l11) >> 2;
+            if (lum < 14) continue;
+
             let r = (pixels[i00] + pixels[i10] + pixels[i01] + pixels[i11]) >> 2;
             let g = (pixels[i00 + 1] + pixels[i10 + 1] + pixels[i01 + 1] + pixels[i11 + 1]) >> 2;
             let b = (pixels[i00 + 2] + pixels[i10 + 2] + pixels[i01 + 2] + pixels[i11 + 2]) >> 2;
-
-            const lum = (r * 77 + g * 150 + b * 29) >> 8;
-            if (lum < 14) continue;
 
             // Mode color grading
             if (mode === 'moonlit') {
@@ -1476,28 +1625,42 @@
               const nb = b * 0.68;
               r = nr; g = ng; b = nb;
             } else if (mode === 'mono') {
-              // Warm ivory/sage phosphor monochrome
               r = Math.min(255, lum * 1.04 + 12);
               g = Math.min(255, lum * 1.12 + 16);
               b = Math.min(255, lum * 0.90 + 8);
             } else {
-              // Studio natural punch
               r = Math.min(255, r * 1.16 + 10);
               g = Math.min(255, g * 1.15 + 10);
               b = Math.min(255, b * 1.12 + 8);
             }
 
-            // Pick delicate floral glyph variation on bloom half, classic ramp on wrapper/bg
-            const isBloomZone = col < cols * 0.56;
+            // Sub-cell edge detection for crisp petal contours, stamens & wrapper folds
+            const gx = (l10 + l11) - (l00 + l01);
+            const gy = (l01 + l11) - (l00 + l10);
+            const absGx = gx < 0 ? -gx : gx;
+            const absGy = gy < 0 ? -gy : gy;
+            const edgeStrength = absGx + absGy;
+
             let glyph;
-            if (isBloomZone && ((col * 13 + row * 19) & 3) === 0) {
-              const fIdx = Math.min(FLORA_MAX, Math.floor((lum / 252) * FLORA_MAX));
-              if (fIdx === 0) continue;
-              glyph = ASCII_FLORA[fIdx];
+            if (edgeStrength > 92 && lum > 30) {
+              if (absGx > absGy * 1.7) {
+                glyph = '|';
+              } else if (absGy > absGx * 1.7) {
+                glyph = gy > 0 ? '_' : '-';
+              } else {
+                glyph = (gx * gy > 0) ? '\\' : '/';
+              }
             } else {
-              const gIdx = Math.min(RAMP_MAX, Math.floor((lum / 252) * RAMP_MAX));
-              if (gIdx === 0) continue;
-              glyph = ASCII_RAMP[gIdx];
+              const isBloomZone = col < cols * 0.56;
+              if (isBloomZone && ((col * 13 + row * 19) & 3) === 0) {
+                const fIdx = Math.min(FLORA_MAX, Math.floor((lum / 252) * FLORA_MAX));
+                if (fIdx === 0) continue;
+                glyph = ASCII_FLORA[fIdx];
+              } else {
+                const gIdx = Math.min(RAMP_MAX, Math.floor((lum / 252) * RAMP_MAX));
+                if (gIdx === 0) continue;
+                glyph = ASCII_RAMP[gIdx];
+              }
             }
 
             const cr = (r | 0) & 248;
@@ -1510,7 +1673,7 @@
               lastColorKey = colorKey;
             }
 
-            dCtx.fillText(glyph, col * cellW, drawY);
+            dCtx.fillText(glyph, col * cellW + halfCellW, drawY);
             letterCount++;
           }
         }
@@ -1566,7 +1729,6 @@
             wobble: Math.random() * Math.PI * 2
           });
         }
-        // Cap active sparkles for smooth performance
         if (state.sparkles.length > 160) {
           state.sparkles.splice(0, state.sparkles.length - 160);
         }
@@ -1676,11 +1838,13 @@
               sp.x += (sp.vx + Math.sin(state.simTime * 3.5 + sp.wobble) * 0.014) * dt;
               sp.y += sp.vy * dt;
               sp.vx *= Math.pow(0.28, dt);
-              sp.vy -= 0.018 * dt; // Gentle buoyant lift
+              sp.vy -= 0.018 * dt;
             }
           }
 
-          // Render complete layered 3D bouquet to offscreen 2x canvas
+          // Scale offscreen 2x canvas from true screen-pixel space so circles never stretch
+          sCtx.setTransform(sw / paneW, 0, 0, sh / paneH, 0, 0);
+
           drawStudioAndTabletop(state.simTime);
           drawBackWrapper(state.simTime);
           drawLeaves(state.simTime);
@@ -1694,7 +1858,7 @@
           drawSatinRibbon(state.simTime);
           drawAmbientMotes(state.simTime);
 
-          // Composite hybrid high-density ASCII + floating sparkles
+          // Composite edge-aware high-density ASCII + floating sparkles
           renderAsciiAndOverlay(state.simTime);
           updateTelemetry(false);
         } catch (err) {
@@ -1709,16 +1873,21 @@
          ======================================================================== */
       function updatePointer(clientX, clientY) {
         const rect = displayCanvas.getBoundingClientRect();
-        const nx = (clientX - rect.left) / Math.max(1, rect.width);
-        const ny = (clientY - rect.top) / Math.max(1, rect.height);
+        const px = clientX - rect.left;
+        const py = clientY - rect.top;
+        const nx = px / Math.max(1, rect.width);
+        const ny = py / Math.max(1, rect.height);
 
-        state.pointerVX = Math.max(-1, Math.min(1, (nx - state.pointerX) * 18));
-        state.pointerVY = Math.max(-1, Math.min(1, (ny - state.pointerY) * 18));
-        state.pointerX = nx;
-        state.pointerY = ny;
+        // Map pointer into virtual stage [0..1] space so breeze aligns under cursor
+        const sx = (px - stageX) / Math.max(1, stageW);
+        const sy = (py - stageY) / Math.max(1, stageH);
+
+        state.pointerVX = Math.max(-1, Math.min(1, (sx - state.pointerX) * 18));
+        state.pointerVY = Math.max(-1, Math.min(1, (sy - state.pointerY) * 18));
+        state.pointerX = sx;
+        state.pointerY = sy;
         state.pointerEnergy = 1.0;
 
-        // Smooth [-1, +1] parallax tilt
         state.targetTiltX = Math.max(-1, Math.min(1, (nx - 0.5) * 2));
         state.targetTiltY = Math.max(-1, Math.min(1, (ny - 0.5) * 2));
       }
@@ -1733,6 +1902,7 @@
       });
 
       displayCanvas.addEventListener('click', function (e) {
+        if (performance.now() - state.lastTouchAt < 500) return;
         const rect = displayCanvas.getBoundingClientRect();
         const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
         const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
@@ -1740,6 +1910,7 @@
       });
 
       displayCanvas.addEventListener('touchstart', function (e) {
+        state.lastTouchAt = performance.now();
         if (e.touches && e.touches.length > 0) {
           const t0 = e.touches[0];
           updatePointer(t0.clientX, t0.clientY);
@@ -1803,11 +1974,14 @@
         ro.observe(bouquetPane);
       }
 
-      // Immediate safe initialization
+      // Safe initialization with post-layout resize check
       function init() {
         handleResize();
         setMode('studio');
-        window.requestAnimationFrame(animate);
+        window.requestAnimationFrame(function () {
+          handleResize();
+          window.requestAnimationFrame(animate);
+        });
       }
 
       if (document.readyState === 'loading') {
